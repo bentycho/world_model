@@ -258,6 +258,9 @@ class ClinicalTrial(Base):
     endpoints: Mapped[list[Endpoint]] = relationship(
         "Endpoint", back_populates="clinical_trial", cascade="all, delete-orphan"
     )
+    publications: Mapped[list[TrialPublication]] = relationship(
+        "TrialPublication", back_populates="clinical_trial", cascade="all, delete-orphan"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -297,3 +300,114 @@ class EntityAlias(Base):
     source: Mapped[str | None] = mapped_column(String(128), nullable=True)
     confidence_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+
+
+# ---------------------------------------------------------------------------
+# Publication – a scientific paper from PubMed / PMC
+# ---------------------------------------------------------------------------
+class Publication(Base):
+    """A scientific paper retrieved from PubMed or PubMed Central.
+
+    Text content is stored here so extraction can run offline against the DB.
+    full_text is populated only for open-access PMC articles.
+    """
+
+    __tablename__ = "publications"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    pmid: Mapped[str] = mapped_column(String(20), nullable=False, unique=True, index=True)
+    pmc_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    doi: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    authors: Mapped[Any] = mapped_column(JSON, nullable=True)        # list[str]
+    journal: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    publication_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    publication_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
+    full_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    has_full_text: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)  # 0/1
+    # NCT IDs explicitly mentioned in the paper (from text parsing or PubMed metadata)
+    nct_ids_mentioned: Mapped[Any] = mapped_column(JSON, nullable=True)  # list[str]
+    source_document_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("source_documents.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_now, onupdate=_now
+    )
+
+    trial_links: Mapped[list[TrialPublication]] = relationship(
+        "TrialPublication", back_populates="publication", cascade="all, delete-orphan"
+    )
+    extractions: Mapped[list[PublicationExtraction]] = relationship(
+        "PublicationExtraction", back_populates="publication", cascade="all, delete-orphan"
+    )
+
+
+# ---------------------------------------------------------------------------
+# TrialPublication – M2M between ClinicalTrial and Publication
+# ---------------------------------------------------------------------------
+class TrialPublication(Base):
+    """Links a ClinicalTrial to a Publication with a relationship type."""
+
+    __tablename__ = "trial_publications"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    clinical_trial_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("clinical_trials.id"), nullable=False, index=True
+    )
+    publication_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publications.id"), nullable=False, index=True
+    )
+    # e.g. "primary_result", "secondary_analysis", "protocol", "subgroup"
+    relationship_type: Mapped[str] = mapped_column(String(64), nullable=False, default="primary_result")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+
+    clinical_trial: Mapped[ClinicalTrial] = relationship(
+        "ClinicalTrial", back_populates="publications"
+    )
+    publication: Mapped[Publication] = relationship(
+        "Publication", back_populates="trial_links"
+    )
+
+
+# ---------------------------------------------------------------------------
+# PublicationExtraction – Claude-extracted structured data from a publication
+# ---------------------------------------------------------------------------
+class PublicationExtraction(Base):
+    """Stores the result of running the Claude extraction pipeline on a Publication.
+
+    extracted_data holds the full PublicationExtractionResult JSON.
+    Key fields are also denormalized (molecule_names, indication_name, etc.)
+    for direct SQL querying without JSON parsing.
+    """
+
+    __tablename__ = "publication_extractions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    publication_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publications.id"), nullable=False, index=True
+    )
+    extraction_model: Mapped[str] = mapped_column(String(128), nullable=False)
+    extraction_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0.0")
+    extracted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="success")
+    # Full structured result from Claude
+    extracted_data: Mapped[Any] = mapped_column(JSON, nullable=True)
+    # Denormalized key fields for querying
+    molecule_names: Mapped[Any] = mapped_column(JSON, nullable=True)       # list[str]
+    indication_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    trial_phase: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    primary_endpoint_met: Mapped[bool | None] = mapped_column(Integer, nullable=True)  # 0/1/None
+    has_results: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
+    confidence_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    data_completeness: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    extraction_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_now, onupdate=_now
+    )
+
+    publication: Mapped[Publication] = relationship(
+        "Publication", back_populates="extractions"
+    )

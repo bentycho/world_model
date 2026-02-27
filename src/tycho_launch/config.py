@@ -23,7 +23,22 @@ class Settings:
     def log_level(self) -> str:
         return os.getenv("LOG_LEVEL", "INFO")
 
-    # Convenience alias
+    @property
+    def anthropic_api_key(self) -> str | None:
+        """Anthropic API key for Claude-based extraction. Required for extract commands."""
+        return os.getenv("ANTHROPIC_API_KEY")
+
+    @property
+    def ncbi_api_key(self) -> str | None:
+        """NCBI E-utilities API key (optional). Raises rate limit from 3 to 10 req/s."""
+        return os.getenv("NCBI_API_KEY")
+
+    @property
+    def extraction_model(self) -> str:
+        """Claude model to use for publication extraction."""
+        return os.getenv("EXTRACTION_MODEL", "claude-haiku-4-5-20251001")
+
+    # Convenience aliases
     @property
     def DATABASE_URL(self) -> str:  # noqa: N802
         return self.database_url
